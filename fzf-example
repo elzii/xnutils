@@ -1,0 +1,441 @@
+#!/usr/bin/env bash
+
+
+SCRIPT_DIR="$( cd "$( dirname "$0" )" && pwd )"
+PROG=$(basename $0)
+PROG_FULL="${SCRIPT_DIR}/${PROG}"
+DEPS="fzf,rg,cut,column,ps,awk,screencapture,chmod,vmmap,procargs"
+BINNAME=${BINNAME:-ListOSWindows}
+BINPATH=${BINPATH:-}
+
+# PRIMARY TOOL PATH SETTING ████████████████████████████████████████████████████
+if command -v ${BINNAME} >/dev/null; then
+  BINPATH=$(command -v ListOSWindows)
+elif [[ -e $SCRIPT_DIR/ListOSWindows ]]; then
+  BINPATH="$SCRIPT_DIR/ListOSWindows"
+elif [[ ! -x $BINPATH ]]; then
+  chmod +x $SCRIPT_DIR/ListOSWindows
+else
+  echo -e "\e[31mError:\e[0m 'ListOSWindows' executable not found in PATH or at $HOME/.bin/compiled/ListOSWindows."
+  >&2 echo "\e[33mThe Fix:\e[0m Please edit this file to manually set the location, add the executable to your PATH, or use the BINPATH environment variable."
+  exit 1
+fi
+
+
+
+# FZF DEFAULT OPTIONS ██████████████████████████████████████████████████████████
+export FZF_DEFAULT_COMMAND='rg --files --follow --no-messages -g \~"* *"'
+export FZF_DEFAULT_COLORS='bg:-1,fg+:7,gutter:-1,border:#252525,preview-bg:#252525,preview-fg:#f1f1f1,header:#719872,hl:#c4a4ff,hl:#b267e6,hl+:#b267e6,info:142,pointer:#ffc449,prompt:#91C5D3,spinner:#CFB31D,fg:#99999a,preview-label:184,scrollbar:#171616,separator:#171616'
+declare -a FZFOPTSARR=(
+  "--ansi "
+  "--multi "
+  "--height=0 "
+  "--info=inline "
+  "--layout=reverse "
+  "--prompt ' ' "  
+  "--marker='◆' " 
+  "--pointer '▶' "
+  "--border 'none' "
+  "--gutter ' ' "
+  "--preview-label 'Details' "
+  "--preview-window 'down:40%,noborder,wrap' "
+  "--color='${FZF_DEFAULT_COLORS}' "
+  "--bind 'alt-down:page-down' "
+  "--bind 'alt-up:page-up' "
+  "--bind 'shift-up:preview-half-page-up' "
+  "--bind 'shift-down:preview-half-page-down' "
+)
+export FZF_DEFAULT_OPTS="${FZFOPTSARR[@]}" 
+
+
+
+
+
+
+# UTILITY FUNCTIONS ████████████████████████████████████████████████████████████
+function print_missing_deps() {
+  local missing_deps=("$@")
+  printf -v joined '%s,' "${missing_deps[@]}"
+  errslist=$(echo "${joined%,}" | sed 's/,*$//g')
+  if [[ ${#missing_deps[@]} -gt 1 ]]; then
+    plurality="dependencies"
+  else
+    plurality="dependency"
+  fi
+  printf "\n\033[1;31mERROR \033[0m \033[2m%s %s \033[0m\033[1m%s\033[22m\\n" "(${#missing_deps[@]})" "Missing ${plurality}:" "$errslist" >&2;
+}
+function check_deps() {
+  local missing_deps
+  local errslist
+  local should_exit
+  local plurality
+
+  if [[ "$@" == *"--exit"* ]]; then
+    shift
+    should_exit=1
+  fi
+
+  IFS=', ' read -r -a deps <<< "$@"; unset IFS
+  local -a errors=()
+
+  for i in ${deps[@]}; do
+    __exists=$(which $i 2>/dev/null)
+    if [[ -x "$__exists" ]]; then continue; else errors+=("$i"); fi
+  done
+
+  if [[ -n ${errors} ]]; then
+    missing_deps="${errors[@]}"
+    printf -v joined '%s,' "${errors[@]}"
+    # echo "${joined%,}"
+    errslist=$(echo "${joined%,}" | sed 's/,*$//g')
+    if [[ ${#errors[@]} -gt 1 ]]; then
+      plurality="dependencies"
+    else
+      plurality="dependency"
+    fi
+    printf "\n\033[1;31mERROR \033[0m \033[2m%s %s \033[0m\033[1m%s\033[22m\\n" "(${#errors[@]})" "Missing ${plurality}:" "$errslist" >&2;
+
+    if [[ -n ${should_exit} ]]; then
+      exit 1
+    fi
+  fi
+  
+}
+
+function block_bar() {
+  local LABEL=${1:-'LABEL'}
+  local COLOR=${2:-'red'}
+  local LSPACE=${3:-0}
+  local RSPACEADD=${4:-0}
+  local ONELINE=${5:-0}
+  
+  #                        TERM WIDTH - █ - █████████ - LENGTH OF THE LABEL VAR
+  local WHITESPACE_HR=$(( $(tput cols) - ${LSPACE} + ${RSPACEADD} - $(echo "${LABEL}" | wc -c)))
+  local SPACER_LENGTH=${WHITESPACE_HR:-$(tput cols)}
+  local SPACER=$(for c in $(seq 1 ${SPACER_LENGTH}); do echo -ne " "; done)
+  
+
+  ANSIFGSTART=$(
+    if [[ "${COLOR}" == "black" ]]; then
+        echo -e "\033[37m"
+    elif [[ "${COLOR}" == "red" ]]; then
+      echo -e "\033[31m"
+    elif [[ "${COLOR}" == "green" ]]; then
+      echo -e "\033[32m"
+    elif [[ "${COLOR}" == "yellow" ]]; then
+      echo -e "\033[33m"
+    elif [[ "${COLOR}" == "blue" ]]; then
+      echo -e "\033[34m"
+    elif [[ "${COLOR}" == "magenta" ]]; then
+      echo -e "\033[35m"
+    elif [[ "${COLOR}" == "cyan" ]]; then
+      echo -e "\033[36m"
+    elif [[ "${COLOR}" == "white" ]]; then
+      echo -e "\033[37m"
+    elif [[ "${COLOR}" == "gray" ]]; then
+      echo -e "\033[90m"
+    elif [[ "${COLOR}" == "inverse" ]]; then
+      echo -e "\033[30m"
+    fi;
+  )
+
+  ANSIFGEND=$(
+     if [[ "${COLOR}" == "inverse" ]]; then
+        echo -e "\033[27m"
+    elif [[ "${COLOR}" == "dim" ]]; then
+      echo -e "\033[22m"
+    elif [[ "${COLOR}" == "white" ]]; then
+      echo -e "\033[39m"
+    else
+      echo -e "\033[39m"
+    fi
+
+    
+  )
+  
+  local COLORANSI_START="${ANSIFGSTART}"
+  local COLORANSI_END="${ANSIFGEND}"
+ 
+  if [[ $COLOR == "black" ]]; then
+    if [[ "${LSPACE}" == "NONE" ]]; then
+      echo -e "${COLORANSI_START}${LABEL}${SPACER}${COLORANSI_END}"
+    elif [[ ${ONELINE} -eq 1 ]]; then
+      echo -ne "${COLORANSI_START} ${LABEL}${SPACER}${COLORANSI_END}"
+    else
+      echo -e "${COLORANSI_START} ${LABEL}${SPACER}${COLORANSI_END}"
+    fi
+  else
+    if [[ "${LSPACE}" == "NONE" ]]; then
+      echo -e "\033[7m${COLORANSI_START}${LABEL}${SPACER}\033[27m${COLORANSI_END}"
+    elif [[ ${ONELINE} -eq 1 ]]; then
+      echo -ne "\033[7m${COLORANSI_START} ${LABEL}${SPACER}\033[27m${COLORANSI_END}"
+    else
+      echo -e "\033[7m${COLORANSI_START} ${LABEL}${SPACER}\033[27m${COLORANSI_END}"
+    fi
+  fi
+}
+
+
+function chalk() {
+  if [[ -z $1 ]]; then
+    echo "Usage: chalk [color1] [color2] ... [message]"
+    return 1
+  fi
+
+  if [ $# -eq 0 ]; then
+    exit 0;
+  elif [ $# -eq 1 ]; then
+    printf "$@"
+    exit 0
+  fi
+  
+  local color=${1:-'white'}
+  msg=${@: -1:1}
+
+  for i in $(seq $(($# - 1)) 1); do
+
+    case $color in
+      bold)              msg="\033[1m$msg\033[21m";;
+      dim)               msg="\033[2m$msg\033[22m";;
+      italic)            msg="\033[3m$msg\033[23m";;
+      underline)         msg="\033[4m$msg\033[24m\033[0m";;
+      blink)             msg="\033[5m$msg\033[25m";;
+      inverse)           msg="\033[7m$msg\033[27m\033[0m";;
+      hidden)            msg="\033[8m$msg\033[28m";;
+      strike)            msg="\033[9m$msg\033[29m";;
+      black)             msg="\033[30m$msg\033[39m";;
+      red)               msg="\033[31m$msg\033[39m";;
+      green)             msg="\033[32m$msg\033[39m";;
+      yellow)            msg="\033[33m$msg\033[39m";;
+      blue)              msg="\033[34m$msg\033[39m";;
+      magenta)           msg="\033[35m$msg\033[39m";;
+      cyan)              msg="\033[36m$msg\033[39m";;
+      white)             msg="\033[37m$msg\033[39m";;
+      gray)              msg="\033[90m$msg\033[39m";;
+      red_bright)        msg="\033[91m$msg\033[39m";;
+      green_bright)      msg="\033[92m$msg\033[39m";;
+      yellow_bright)     msg="\033[93m$msg\033[39m";;
+      blue_bright)       msg="\033[94m$msg\033[39m";;
+      magenta_bright)    msg="\033[95m$msg\033[39m";;
+      cyan_bright)       msg="\033[96m$msg\033[39m";;
+      white_bright)      msg="\033[97m$msg\033[39m";;
+      bg_black)          msg="\033[40m$msg\033[49m";;
+      bg_red)            msg="\033[41m$msg\033[49m";;
+      bg_green)          msg="\033[42m$msg\033[49m";;
+      bg_yellow)         msg="\033[43m$msg\033[49m";;
+      bg_blue)           msg="\033[44m$msg\033[49m";;
+      bg_magenta)        msg="\033[45m$msg\033[49m";;
+      bg_cyan)           msg="\033[46m$msg\033[49m";;
+      bg_white)          msg="\033[47m$msg\033[49m";;
+      bg_gray)           msg="\033[100m$msg\033[49m";;
+      bg_yellow2)        msg="\033[238m$msg\033[49m";;
+      bg_red_bright)     msg="\033[101m$msg\033[49m";;
+      bg_green_bright)   msg="\033[102m$msg\033[49m";;
+      bg_yellow_bright)  msg="\033[103m$msg\033[49m";;
+      bg_blue_bright)    msg="\033[104m$msg\033[49m";;
+      bg_magenta_bright) msg="\033[105m$msg\033[49m";;
+      bg_cyan_bright)    msg="\033[106m$msg\033[49m";;
+      bg_white_bright)   msg="\033[107m$msg\033[49m";;
+      clear)             msg="\033[0m";;
+    esac
+  done
+
+  printf "$msg"
+
+}
+
+
+# DEPENDENCY CHECKING ██████████████████████████████████████████████████████████
+if [[ -n $(column --version 2>&1) ]]; then
+  true
+else
+  print_missing_deps "GNU column"
+  >&2 echo -e "\e[33mFix:\e[0m We need GNUs 'column' utility, get it with \e[32mbrew install util-linux\e[0m"
+  exit 1
+fi
+
+check_deps --exit $DEPS
+
+
+# APP SPECIFIC FUNCTIONS ███████████████████████████████████████████████████████
+function list_detailed_by_matching_pid() {
+  local pid=${1:-}
+  if [[ -n ${pid} ]]; then
+    # pid=$(echo "${pid}" | tr -d '[:space:]')
+    "${BINPATH}" --no-header --hide-empty-title --columns 'win_id,pid,app,win_title' --tsv \
+      | rg --no-filename --no-line-number --color=always "${pid}" \
+      | column -t -s $'\t' -o $'\t' -N 'WIN_ID,PID,APP,WIN_TITLE' 
+  else
+    echo "PID is required for detailed listing."
+    exit 1
+  fi
+}
+
+function get_window_ids_by_pid() {
+  local pid=${1:-}
+  if [[ -n ${pid} ]]; then
+    "${BINPATH}" --no-header --no-empty-title --columns 'win_id,pid,app,win_title' --tsv \
+      | rg --no-filename --no-line-number --color=never --colors=match:fg:cyan "${pid}" \
+      | cut -f1
+  else
+    echo "PID is required to get window IDs."
+    exit 1
+  fi
+}
+
+function list_minimal() {
+  # "$HOME/Source/Swift/ListOSWindows/.build/arm64-apple-macosx/release/ListOSWindows" | sort -k2 | uniq -u
+  "${BINPATH}" \
+    --no-header \
+    --columns 'win_id,pid,app,win_title' \
+    --tsv \
+    | cut -d $'\t' -f2-4 \
+    | column -t -s $'\t' -o $'\t' -N 'PID,APP,WIN_TITLE' \
+    | sort -k1r \
+    | uniq -u 
+}
+
+function divider_line() {
+  local char=${1:-"▔"}
+  local count;
+  if [[ -n ${FZF_PREVIEW_COLUMNS} ]]; then
+    count=$(( ${FZF_PREVIEW_COLUMNS} -2 ))
+  else
+    count=$(( $(tput cols) -2 ))
+  fi
+
+  printf "\e[38;5;238m ";  # Set color to light gray]";
+  for c in $(seq 1 $count); do
+    printf "%s" "${char}"
+  done
+  printf " \e[0m\n";
+  # echo -e "\e[38;5;7m$(printf '%.0s█' {1..100})"
+}
+
+function get_app_name_by_pid() {
+  local pid=${1:-}
+  ps aux | grep ${pid} | grep -v grep | rg --color.never -o --regexp "[aA0-zZ9]+\.app"
+}
+function usage() {
+  echo "Usage: $PROG [options]"
+  echo "Options:"
+  echo "  -l, --list    List all open windows"
+  echo "  -h, --help    Show this help message"
+}
+
+
+
+# MAIN FZF FUNCTION ████████████████████████████████████████████████████████████
+function main() {
+  list_minimal | fzf --ansi -d $'\t' -i \
+    --header-lines=1 \
+    --header "$(divider_line "―" 0 2)" \
+    --no-scrollbar \
+    --gap 0 \
+    --margin 1,0,0,0 \
+    --footer " " \
+    --footer-label " XNU :: Swift v6.2.3 :: ■ ListOSWindows | ⌨️ <Alt-S> Screenshot, <Return> Focus Window" \
+    --color 'footer-bg:237,footer-fg:250,header-bg:237,header-fg:171' \
+    --tac \
+    --info-command='printf ""' \
+    --ghost 'Search by PID, App Name or Window Title' \
+    --preview "$PROG --preview {1} {2}" \
+    --preview-window 'down:55%,~2,wrap' \
+    --bind 'shift-up:preview-up' \
+    --bind 'shift-down:preview-down' \
+    --bind "alt-s:execute($PROG --screenshot_winids_by_pid {1})" \
+    --bind "enter:execute-silent($PROG --focus_window {1} {2})" \
+    --bind "alt-a:execute($PROG --print_args {1})+accept"
+}
+
+
+# APPLICATION ENTRY LOGIC ██████████████████████████████████████████████████████
+if [[ -n $@ ]]; then
+  case $1 in
+    *--print_args*)
+      shift
+      procargs $1
+      ;;
+    *--preview*)
+      shift
+      pr_pid=$1;
+      pr_app=$2;
+      PV_PROCARGS=$(IFS=$'\n'; for line in $(procargs ${pr_pid} 2>&1 | sed -E 's/^(.+) (.+) (.+) (.+)/\2\3\4/g;' | trim-leading-whitespace | sed -E 's/^(argv\[[0-9]+\]):(.*$)/\1 : \2/g;' \
+        | rg --no-filename --no-line-number --color=always --colors=match:fg:magenta --colors=match:style:bold --regexp "argv" \
+        | rg --no-filename --no-line-number --color=always --colors=match:fg:red --colors=match:style:bold --regexp "\[[0-9]+\]"); do
+        echo " ${line}"
+      done; unset IFS)
+      PV_WINDOWS=$(IFS=$'\n'; for line in $(list_detailed_by_matching_pid $pr_pid); do
+        echo " ${line}"
+      done; unset IFS)
+      # block_bar "🎹 KEYBINDS: <Alt-S> Screenshot | <Return> Focus Window $(chalk inverse "${pr_app^^}")$(echo -e "\e[38;5;7m███████████████████████████████████████████████████████████")" 'white' -6
+
+      # --------------------------------------------------------------------------------------------------
+      if [[ "${PV_WINDOWS}" == " " ]] || [[ "${PV_WINDOWS}" == "" ]] || [[ -z "${PV_WINDOWS}" ]]; then
+        true
+      else
+        echo
+        block_bar "$(chalk yellow '🔍 Matching Window IDs')$(echo -e "\033[2m :: \033[22m")$(chalk white "PID: $1")" 'black' -6
+        divider_line "―"
+        echo "${PV_WINDOWS}"
+      fi
+      # --------------------------------------------------------------------------------------------------
+      
+      # --------------------------------------------------------------------------------------------------
+      if [[ "${PV_PROCARGS}" == " " ]] || [[ "${PV_PROCARGS}" == "" ]] || [[ -z "${PV_PROCARGS}" ]]; then
+        true
+      else
+        echo
+        block_bar "$(chalk yellow '📄 Process Arguments')$(echo -e "\033[2m\033[22m")" 'black' -6  # $(chalk white "PID: $1")" 'black' -6
+        # divider_line "▔"
+        divider_line "―"
+        echo "${PV_PROCARGS}"
+      fi
+      # --------------------------------------------------------------------------------------------------
+      ;;
+    *--focus_window*)
+      shift
+      fw_pid=$1; shift
+      fw_appname=$@;
+      if [[ -n ${fw_pid} ]]; then
+        $BINPATH --focus-app-by-pid ${fw_pid}
+      fi
+      ;;
+    *--screenshot_winids_by_pid*)
+      shift
+      sw_pid=$1; shift
+      if [[ -n ${sw_pid} ]]; then
+        winids=$($BINPATH --get-window-ids-by-pid ${sw_pid})
+
+        i=1; total=$(echo "${winids}" | wc -l);
+
+        IFS=$'\n'; for wid in ${winids[@]}; do
+          >&2 echo "🟪 PID: ${sw_pid} -> 🪟 WIN_ID: ${wid} -> 🖼️ Capturing Screenshot (${i}/${total})"
+          /usr/sbin/screencapture -l ${wid} /tmp/output_${wid}.png
+          sleep 0.5
+          i=$((i+1))
+          if commmand -v chafax >/dev/null; then
+            chafa -f kitty /tmp/output_${wid}.png
+          else
+            qlmanage -p /tmp/output_${wid}.png
+          fi
+        done; unset IFS
+      fi
+      ;;
+    -l|--list)
+      shift
+      list
+      ;;
+    -h|--help)
+      shift
+      usage
+      ;;
+    *)
+      echo "Unknown option: $1"
+      usage
+      exit 1
+      ;;
+  esac
+else
+  main
+fi
